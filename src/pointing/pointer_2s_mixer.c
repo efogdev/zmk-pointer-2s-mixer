@@ -49,6 +49,7 @@ static uint16_t g_zrc_twist_hyst_mul   = (uint16_t) CONFIG_POINTER_2S_MIXER_TWIS
 static uint16_t g_zrc_dy_mag_mul       = (uint16_t) CONFIG_POINTER_2S_MIXER_DELTA_Y_OVER_TRANS_MAG_MUL;
 static uint16_t g_zrc_twist_hyst_div   = (uint16_t) CONFIG_POINTER_2S_MIXER_TWIST_HYST_DIV;
 static uint16_t g_zrc_dy_mag_div       = (uint16_t) CONFIG_POINTER_2S_MIXER_DELTA_Y_OVER_TRANS_MAG_DIV;
+static uint16_t g_zrc_twist_act_ms     = (uint16_t) CONFIG_POINTER_2S_MIXER_TWIST_ACTIVATION_MS;
 static uint8_t  g_zrc_ema_alpha        = (uint8_t)  CONFIG_POINTER_2S_MIXER_EMA_ALPHA;
 static uint32_t g_zrc_twist_deb        = (uint32_t) CONFIG_POINTER_2S_MIXER_TWIST_FILTER_DEBOUNCE;
 static uint32_t g_zrc_steady_cd        = (uint32_t) CONFIG_POINTER_2S_MIXER_STEADY_COOLDOWN;
@@ -86,6 +87,7 @@ static const struct zrc_cache_entry {
     { "p2sm/twist_dy_mag_mul", &g_zrc_dy_mag_mul,       sizeof(g_zrc_dy_mag_mul)       },
     { "p2sm/twist_hyst_div",   &g_zrc_twist_hyst_div,   sizeof(g_zrc_twist_hyst_div)   },
     { "p2sm/twist_dy_mag_div", &g_zrc_dy_mag_div,       sizeof(g_zrc_dy_mag_div)       },
+    { "p2sm/twist_act_ms",     &g_zrc_twist_act_ms,     sizeof(g_zrc_twist_act_ms)     },
     { "p2sm/ema_alpha",        &g_zrc_ema_alpha,        sizeof(g_zrc_ema_alpha)        },
     { "p2sm/twist_deb",        &g_zrc_twist_deb,        sizeof(g_zrc_twist_deb)        },
     { "p2sm/steady_cd",        &g_zrc_steady_cd,        sizeof(g_zrc_steady_cd)        },
@@ -176,6 +178,8 @@ struct zip_pointer_2s_mixer_data {
 
     uint32_t last_twist, debounce_start; // to filter out single events as they are probably accidental
     int8_t last_twist_direction; // to filter out first event in the opposite direction
+    bool twist_active;
+    uint32_t twist_activation_start;
 
     float ema_delta_y, ema_translation;
     bool ema_initialized;
@@ -392,10 +396,15 @@ static float calculate_twist(const struct device *dev) {
 
     const uint32_t filter_ttl = g_zrc_twist_ttl;
     const bool hyst_en = g_zrc_twist_hyst_en;
-    const bool hyst_active = hyst_en && passed < filter_ttl;
-    const uint16_t eff_thres = hyst_active ? g_zrc_twist_hyst_thres : g_zrc_twist_thres;
-    const uint16_t eff_mul   = hyst_active ? g_zrc_twist_hyst_mul   : g_zrc_dy_mag_mul;
-    const uint16_t eff_div   = hyst_active ? g_zrc_twist_hyst_div   : g_zrc_dy_mag_div;
+    if (passed > filter_ttl) {
+        data->twist_active = false;
+        data->twist_activation_start = 0;
+    }
+
+    const bool continuation = hyst_en && data->twist_active;
+    const uint16_t eff_thres = continuation ? g_zrc_twist_hyst_thres : g_zrc_twist_thres;
+    const uint16_t eff_mul   = continuation ? g_zrc_twist_hyst_mul   : g_zrc_dy_mag_mul;
+    const uint16_t eff_div   = continuation ? g_zrc_twist_hyst_div   : g_zrc_dy_mag_div;
 
     if (abs(s1_y) < eff_thres || abs(s2_y) < eff_thres) {
         LOG_DBG("Discarded movement (reason = twist_thres)");
@@ -416,6 +425,8 @@ static float calculate_twist(const struct device *dev) {
         data->last_twist = now;
         data->debounce_start = now;
         data->ema_initialized = false;
+        data->twist_active = false;
+        data->twist_activation_start = 0;
         LOG_DBG("Discarded twist (reason = direction_filter)");
         return 0;
     }
@@ -446,6 +457,7 @@ static float calculate_twist(const struct device *dev) {
     }
 
     if (int_result == 0) {
+        data->twist_activation_start = 0;
         return 0;
     }
 
@@ -460,11 +472,17 @@ static float calculate_twist(const struct device *dev) {
         return 0;
     }
 
-    if (passed > filter_ttl) {
-        LOG_DBG("Discarded twist (reason = time_filter)");
-        data->debounce_start = now;
-        data->last_twist = now;
-        return 0;
+    if (!data->twist_active) {
+        if (data->twist_activation_start == 0) {
+            data->twist_activation_start = now;
+        }
+        if (now - data->twist_activation_start < g_zrc_twist_act_ms) {
+            LOG_DBG("Discarded twist (reason = activation_window)");
+            data->last_twist = now;
+            return 0;
+        }
+        data->twist_active = true;
+        data->twist_activation_start = 0;
     }
 
     if (data->last_sig_move - now < g_zrc_steady_cd) {
@@ -1033,6 +1051,7 @@ static const struct zrc_param_def {
     { "p2sm/ema_alpha",        CONFIG_POINTER_2S_MIXER_EMA_ALPHA, 1, 50 },
     { "p2sm/twist_dy_mag_mul", CONFIG_POINTER_2S_MIXER_DELTA_Y_OVER_TRANS_MAG_MUL, 1, 100 },
     { "p2sm/twist_dy_mag_div", CONFIG_POINTER_2S_MIXER_DELTA_Y_OVER_TRANS_MAG_DIV, 1, 100 },
+    { "p2sm/twist_act_ms",     CONFIG_POINTER_2S_MIXER_TWIST_ACTIVATION_MS, 0, 5000 },
     { "p2sm/twist_hyst_en",    IS_ENABLED(CONFIG_POINTER_2S_MIXER_TWIST_HYST_EN), 0, 1 },
     { "p2sm/twist_hyst_thres", CONFIG_POINTER_2S_MIXER_TWIST_HYST_THRES, 1, 100 },
     { "p2sm/twist_hyst_mul",   CONFIG_POINTER_2S_MIXER_TWIST_HYST_MUL, 1, 100 },
