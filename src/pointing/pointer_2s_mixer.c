@@ -28,11 +28,6 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 static struct device *g_dev = NULL;
 
-#if IS_ENABLED(CONFIG_ZMK_RUNTIME_CONFIG)
-static uint32_t g_zrc_cache_last_refresh = 0;
-static bool     g_zrc_cache_initialized  = false;
-#endif
-
 /* pointer path */
 static bool     g_zrc_frame_sync       = (bool)     IS_ENABLED(CONFIG_POINTER_2S_MIXER_FRAME_SYNC);
 static bool     g_zrc_scroll_dis_ptr   = (bool)     IS_ENABLED(CONFIG_POINTER_2S_MIXER_SCROLL_DISABLES_POINTER);
@@ -60,20 +55,7 @@ static int32_t  g_zrc_fb_cooldown      = (int32_t)  CONFIG_POINTER_2S_MIXER_FEED
 static uint32_t g_zrc_fb_dur           = (uint32_t) CONFIG_POINTER_2S_MIXER_TWIST_FEEDBACK_DURATION;
 
 #if IS_ENABLED(CONFIG_ZMK_RUNTIME_CONFIG)
-#define ZRC_REFRESH_YIELD()                                          \
-    do {                                                             \
-        if (CONFIG_POINTER_2S_MIXER_ZRC_REFRESH_YIELD_US > 0) {      \
-            k_usleep(CONFIG_POINTER_2S_MIXER_ZRC_REFRESH_YIELD_US);  \
-        }                                                            \
-    } while (0)
-#endif
-
-#if IS_ENABLED(CONFIG_ZMK_RUNTIME_CONFIG)
-static const struct zrc_cache_entry {
-    const char *key;
-    void *dst;
-    uint8_t size;
-} zrc_cache_tbl[] = {
+static const struct zrc_cache_entry zrc_cache_tbl[] = {
     { "p2sm/frame_sync",       &g_zrc_frame_sync,       sizeof(g_zrc_frame_sync)       },
     { "p2sm/scroll_dis_ptr",   &g_zrc_scroll_dis_ptr,   sizeof(g_zrc_scroll_dis_ptr)   },
     { "p2sm/ptr_after_scroll", &g_zrc_ptr_after_scroll, sizeof(g_zrc_ptr_after_scroll) },
@@ -98,31 +80,6 @@ static const struct zrc_cache_entry {
     { "p2sm/fb_dur",           &g_zrc_fb_dur,           sizeof(g_zrc_fb_dur)           },
 };
 #endif
-
-// even though ZRC_GET is very cheap, it's not free.
-// local cache with polling helps to avoid thousands of reads per sec
-static __attribute__((noinline)) void zrc_cache_refresh_if_due(const uint32_t now) {
-#if IS_ENABLED(CONFIG_ZMK_RUNTIME_CONFIG)
-    if (likely(g_zrc_cache_initialized) &&
-        (now - g_zrc_cache_last_refresh) < CONFIG_POINTER_2S_MIXER_ZRC_POLL_MS) {
-        return;
-    }
-
-    for (size_t i = 0; i < ARRAY_SIZE(zrc_cache_tbl); i++) {
-        const struct zrc_cache_entry *e = &zrc_cache_tbl[i];
-        const int32_t v = zrc_get(e->key);
-        memcpy(e->dst, &v, e->size);
-        if (i + 1 < ARRAY_SIZE(zrc_cache_tbl)) {
-            ZRC_REFRESH_YIELD();
-        }
-    }
-
-    g_zrc_cache_last_refresh = now;
-    g_zrc_cache_initialized  = true;
-#else
-    ARG_UNUSED(now);
-#endif
-}
 
 static void twist_filter_cleanup_work_cb(struct k_work *work);
 
@@ -584,8 +541,6 @@ static int sy_handle_event(const struct device *dev, struct input_event *event, 
             return -1;
         }
     }
-
-    zrc_cache_refresh_if_due(now);
 
     if (p1 & INPUT_MIXER_SENSOR1) {
         on_sensor_event(data, 0, event, frame_end, now);
@@ -1074,6 +1029,7 @@ static int p2sm_register_runtime_params(void) {
         const struct zrc_param_def *d = &zrc_param_defs[i];
         zrc_register(d->key, d->default_val, d->min_val, d->max_val);
     }
+    zrc_cache_register(zrc_cache_tbl, ARRAY_SIZE(zrc_cache_tbl));
     return 0;
 }
 SYS_INIT(p2sm_register_runtime_params, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEVICE);

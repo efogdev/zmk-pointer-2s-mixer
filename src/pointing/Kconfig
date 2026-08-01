@@ -35,26 +35,6 @@ config POINTER_2S_MIXER_REMAINDER_TTL
   int "X/Y remainder TTL, msec"
   default 16
 
-config POINTER_2S_MIXER_ZRC_POLL_MS
-  int "ZRC cache refresh interval, msec"
-  default 500
-  help
-    How often the hot path re-reads runtime-config values for both
-    pointer and twist/scroll paths. The check runs inline on each
-    sensor event, so polling happens only while the device is
-    active. Larger values reduce ZRC lookup overhead at the cost of
-    slower response when settings change. No effect when
-    ZMK_RUNTIME_CONFIG is disabled.
-
-config POINTER_2S_MIXER_ZRC_REFRESH_YIELD_US
-  int "Yield between ZRC refresh reads, usec"
-  default 10
-  help
-    Inserts a short k_usleep() between each read inside a cache
-    refresh sweep so the back-to-back lookups don't starve other
-    work on the input thread. Set to 0 to disable yielding (single
-    burst).
-
 config POINTER_2S_MIXER_TWIST_EN
   bool "Enable twist to scroll"
   default y
