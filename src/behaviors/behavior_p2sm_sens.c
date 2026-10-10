@@ -255,7 +255,6 @@ void p2sm_sens_driver_init() {
 
 #if IS_ENABLED(CONFIG_SETTINGS)
     k_work_init_delayable(&p2sm_sens_save_work, p2sm_sens_save_work_cb);
-    p2sm_sens_load_and_apply_behaviors_config();
 #else
     for (int i = 0; i < CONFIG_POINTER_2S_MIXER_SENS_MAX_DEVICES; i++) {
         if (g_devices[i] != NULL) {
